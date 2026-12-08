@@ -28,3 +28,12 @@ LOOKBACK_DAYS = _int("LOOKBACK_DAYS", 90)
 # Texas category B = multifamily residence. Confirm with `python main.py inspect`.
 MULTIFAMILY_SPTD_PREFIX = os.getenv("MULTIFAMILY_SPTD_PREFIX", "B").upper()
 USER_AGENT = "Insurebot/0.1 (public-records lead research)"
+
+# Module 2 (enrichment). Both optional.
+# SOCRATA_APP_TOKEN: free token from data.texas.gov; raises rate limits, works without it.
+SOCRATA_APP_TOKEN = os.getenv("SOCRATA_APP_TOKEN", "").strip()
+# COMPTROLLER_API_KEY: key for api.comptroller.texas.gov public data (officers,
+# registered agent). Leave unset until you have one; enrichment skips that step.
+COMPTROLLER_API_KEY = os.getenv("COMPTROLLER_API_KEY", "").strip()
+# Set ENRICH_ONLINE=0 to skip all web lookups (portfolio + links still work).
+ENRICH_ONLINE = os.getenv("ENRICH_ONLINE", "1").strip() != "0"

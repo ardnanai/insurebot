@@ -22,6 +22,7 @@ import re
 import shutil
 import urllib.request
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field, asdict
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -45,7 +46,10 @@ COLUMN_CANDIDATES = {
     "account": ["ACCOUNT_NUM", "ACCOUNT_NUMBER", "ACCT", "ACCOUNT"],
     "owner": ["OWNER_NAME1", "OWNER_NAME", "OWNER1", "OWNER"],
     "owner2": ["OWNER_NAME2", "OWNER2"],
-    "owner_addr": ["OWNER_ADDRESS_LINE2", "OWNER_ADDRESS_LINE1", "OWNER_ADDRESS"],
+    "owner_addr1": ["OWNER_ADDRESS_LINE1", "OWNER_ADDRESS"],
+    "owner_addr2": ["OWNER_ADDRESS_LINE2"],
+    "owner_addr3": ["OWNER_ADDRESS_LINE3"],
+    "owner_addr4": ["OWNER_ADDRESS_LINE4"],
     "owner_city": ["OWNER_CITY"],
     "owner_state": ["OWNER_STATE"],
     "owner_zip": ["OWNER_ZIPCODE", "OWNER_ZIP"],
@@ -221,6 +225,11 @@ def load_multifamily(zip_path: Path) -> dict[str, Property]:
                 code = row.get(s_col, "").upper()
                 if code.startswith(config.MULTIFAMILY_SPTD_PREFIX):
                     sptd[row[a_col]] = code
+            top = Counter(sptd.values()).most_common(10)
+            log.info("Multifamily SPTD codes kept (prefix %r): %s", config.MULTIFAMILY_SPTD_PREFIX, top)
+            if not sptd:
+                log.warning("No SPTD code starts with %r: run `inspect` and set MULTIFAMILY_SPTD_PREFIX",
+                            config.MULTIFAMILY_SPTD_PREFIX)
         else:
             log.warning("No SPTD column found in %s; relying on unit counts only", source)
 
@@ -233,7 +242,7 @@ def load_multifamily(zip_path: Path) -> dict[str, Property]:
             u_col, n_col, c_col = _resolve(hs, "units"), _resolve(hs, "prop_name"), _resolve(hs, "bldg_class")
             for row in _rows(zf, com_m):
                 acct = row[a_col]
-                if s_col and acct not in sptd:
+                if sptd and acct not in sptd:
                     continue
                 if u_col:
                     n = _to_int(row.get(u_col, ""))
@@ -259,7 +268,8 @@ def load_multifamily(zip_path: Path) -> dict[str, Property]:
                 continue
             g = lambda k: row.get(col[k], "") if col[k] else ""
             address = g("address") or " ".join(x for x in (g("street_num"), g("street_name")) if x)
-            mailing = ", ".join(x for x in (g("owner_addr"), g("owner_city"), g("owner_state"), g("owner_zip")) if x)
+            mailing = ", ".join(x for x in (g("owner_addr1"), g("owner_addr2"), g("owner_addr3"), g("owner_addr4"),
+                                            g("owner_city"), g("owner_state"), g("owner_zip")[:5]) if x)
             props[acct] = Property(
                 account=acct,
                 owner=g("owner"),
