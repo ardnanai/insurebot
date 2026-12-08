@@ -1,0 +1,2 @@
+# Module 1 uses only the Python standard library.
+# Later modules will add: python-telegram-bot, gspread
