@@ -37,3 +37,24 @@ SOCRATA_APP_TOKEN = os.getenv("SOCRATA_APP_TOKEN", "").strip()
 COMPTROLLER_API_KEY = os.getenv("COMPTROLLER_API_KEY", "").strip()
 # Set ENRICH_ONLINE=0 to skip all web lookups (portfolio + links still work).
 ENRICH_ONLINE = os.getenv("ENRICH_ONLINE", "1").strip() != "0"
+
+# National deal-news collector (new module 1)
+MIN_TOTAL_UNITS = _int("MIN_TOTAL_UNITS", 1000)          # deal size OR buyer's total units
+MIN_PRICE_IF_NO_UNITS = _int("MIN_PRICE_IF_NO_UNITS", 200_000_000)  # flag big-dollar deals with no unit count
+DEFAULT_FEEDS = [
+    "https://www.multifamilydive.com/feeds/news/",                                            # verified RSS 2.0
+    "https://www.prnewswire.com/rss/financial-services-latest-news/financial-services-latest-news-list.rss",  # includes Real Estate
+    "https://www.prnewswire.com/rss/general-business-latest-news/general-business-latest-news-list.rss",      # includes RE Transactions
+    "https://www.multihousingnews.com/feed/",                                                 # unverified: check the log
+]
+FEEDS = [u.strip() for u in os.getenv("FEEDS", "").split(",") if u.strip()] or DEFAULT_FEEDS
+# The SEC requires a contact email in the User-Agent. Unset = SEC search is skipped.
+SEC_CONTACT_EMAIL = os.getenv("SEC_CONTACT_EMAIL", "").strip()
+# Dallas County DCAD pipeline: off by default since the national pivot.
+DCAD_ENABLED = os.getenv("DCAD_ENABLED", "0").strip() == "1"
+
+# Telegram (set only in Railway > Variables)
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+# 1 = send a one-line summary after every run, even when nothing qualifies.
+TELEGRAM_RUN_SUMMARY = os.getenv("TELEGRAM_RUN_SUMMARY", "1").strip() != "0"

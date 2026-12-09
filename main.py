@@ -1,5 +1,7 @@
 """Insurebot command line.
 
+  python main.py deals      National: check deal-news feeds and SEC filings for 1,000+ unit purchases.
+  python main.py chatid     Print the Telegram chat id of anyone who has messaged the bot.
   python main.py inspect    Download the DCAD ZIP and print its files, columns and sample rows.
   python main.py scan       Weekly job: download, snapshot, diff, write the sales events file.
   python main.py backfill   Same as scan, using a longer lookback (BACKFILL_DAYS, default 90).
@@ -13,7 +15,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from insurebot import config, dcad, enrich
+from insurebot import config, dcad, deals, enrich, telegram
 
 
 def run_scan(zip_path: Path | None, lookback: int) -> int:
@@ -31,6 +33,13 @@ def run_scan(zip_path: Path | None, lookback: int) -> int:
     known = sum(1 for e in events if e.units is not None)
     print(f"{len(current)} multifamily accounts | {len(events)} sales found "
           f"({known} with unit counts, {len(events) - known} units unknown) -> {out}")
+    by_month = {}
+    for e in events:
+        if e.deed_date and e.units is not None:
+            by_month[e.deed_date[:7]] = by_month.get(e.deed_date[:7], 0) + 1
+    if by_month:
+        print("Sales with known units by deed month: " +
+              ", ".join(f"{m}: {n}" for m, n in sorted(by_month.items())))
     for e in events[:10]:
         print(f"  {e.deed_date or '?':10} {str(e.units or '?'):>5}u  {e.owner[:40]:40} {e.address}  [{'|'.join(e.reasons)}]")
     print(f"Enriched file -> {enriched_path}")
@@ -59,14 +68,47 @@ def enrich_latest() -> int:
     return 0
 
 
+def run_deals() -> int:
+    found, path, stats = deals.run(date.today())
+    print(f"{len(found)} new qualifying deals -> {path}")
+    for d in found:
+        units = f"{d.units:,}u" if d.units else "?u"
+        total = f" (buyer owns {d.buyer_total_units:,})" if d.buyer_total_units else ""
+        print(f"  [{d.qualifies} {d.confidence}] {units} {d.buyer or '?'}{total} | {d.title[:90]} | {d.link}")
+        telegram.send(telegram.format_deal(d))
+    if stats.get("failed_feeds"):
+        print("Feed failed: " + ", ".join(stats["failed_feeds"]))
+    if config.TELEGRAM_RUN_SUMMARY or found:
+        telegram.send(telegram.format_summary(stats))
+    if not telegram.enabled():
+        print("Telegram not configured: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Railway")
+    return 0
+
+
+def show_chat_ids() -> int:
+    if not config.TELEGRAM_BOT_TOKEN:
+        print("Set TELEGRAM_BOT_TOKEN in Railway first.")
+        return 1
+    ids = telegram.chat_ids()
+    if not ids:
+        print("No messages found. Send your bot any message in Telegram, then run this again.")
+    for chat_id, name in ids:
+        print(f"TELEGRAM_CHAT_ID={chat_id}   ({name})")
+    return 0
+
+
 def main(argv=None) -> int:
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["inspect", "scan", "backfill", "enrich"])
+    ap.add_argument("command", choices=["deals", "chatid", "inspect", "scan", "backfill", "enrich"])
     ap.add_argument("--zip", type=Path, help="use a local DCAD ZIP instead of downloading")
     args = ap.parse_args(argv)
 
+    if args.command == "deals":
+        return run_deals()
+    if args.command == "chatid":
+        return show_chat_ids()
     if args.command == "inspect":
         zip_path = args.zip or dcad.download_zip()
         print(dcad.inspect_zip(zip_path))
