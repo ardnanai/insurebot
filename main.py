@@ -1,6 +1,7 @@
 """Insurebot command line.
 
   python main.py deals      National: check deal-news feeds and SEC filings for 1,000+ unit purchases.
+  python main.py forget "Name"   Remove a wrongly learned buyer from the big-buyer list.
   python main.py chatid     Print the Telegram chat id of anyone who has messaged the bot.
   python main.py inspect    Download the DCAD ZIP and print its files, columns and sample rows.
   python main.py scan       Weekly job: download, snapshot, diff, write the sales events file.
@@ -12,7 +13,7 @@ import argparse
 import logging
 import os
 import sys
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 from insurebot import config, dcad, deals, enrich, telegram
@@ -78,7 +79,9 @@ def run_deals() -> int:
         telegram.send(telegram.format_deal(d))
     if stats.get("failed_feeds"):
         print("Feed failed: " + ", ".join(stats["failed_feeds"]))
-    if config.TELEGRAM_RUN_SUMMARY or found:
+    mode = config.TELEGRAM_RUN_SUMMARY
+    hour_now = datetime.now(timezone.utc).hour
+    if found or mode == "always" or (mode == "daily" and hour_now == config.SUMMARY_HOUR_UTC):
         telegram.send(telegram.format_summary(stats))
     if not telegram.enabled():
         print("Telegram not configured: set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Railway")
@@ -101,12 +104,19 @@ def main(argv=None) -> int:
     logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"),
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("command", choices=["deals", "chatid", "inspect", "scan", "backfill", "enrich"])
+    ap.add_argument("command", choices=["deals", "forget", "chatid", "inspect", "scan", "backfill", "enrich"])
+    ap.add_argument("name", nargs="?", help="buyer name for `forget`")
     ap.add_argument("--zip", type=Path, help="use a local DCAD ZIP instead of downloading")
     args = ap.parse_args(argv)
 
     if args.command == "deals":
         return run_deals()
+    if args.command == "forget":
+        names = [n.strip() for n in (args.name or os.getenv("FORGET_BUYERS", "")).split(";") if n.strip()]
+        for n in names:
+            removed = deals.forget_buyer(config.DATA_DIR / "deals" / "known_buyers.csv", n)
+            print(f"Removed {removed} row(s) for {n!r} from the big-buyer list")
+        return 0
     if args.command == "chatid":
         return show_chat_ids()
     if args.command == "inspect":

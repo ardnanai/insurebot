@@ -45,8 +45,11 @@ DEFAULT_FEEDS = [
     "https://www.multifamilydive.com/feeds/news/",                                            # verified RSS 2.0
     "https://www.prnewswire.com/rss/financial-services-latest-news/financial-services-latest-news-list.rss",  # includes Real Estate
     "https://www.prnewswire.com/rss/general-business-latest-news/general-business-latest-news-list.rss",      # includes RE Transactions
-    "https://www.multihousingnews.com/feed/",                                                 # unverified: check the log
+    "https://rebusinessonline.com/feed/",                                                     # verified RSS 2.0
+    "https://www.multifamilybiz.com/rss?s=PR",                                                # verified RSS 2.0, multifamily press releases
+    "https://commercialobserver.com/feed/",                                                   # verified RSS 2.0
 ]
+# Multi-Housing News (/feed/) was dropped on 2026-12-09: it refuses automated requests.
 FEEDS = [u.strip() for u in os.getenv("FEEDS", "").split(",") if u.strip()] or DEFAULT_FEEDS
 # The SEC requires a contact email in the User-Agent. Unset = SEC search is skipped.
 SEC_CONTACT_EMAIL = os.getenv("SEC_CONTACT_EMAIL", "").strip()
@@ -56,5 +59,8 @@ DCAD_ENABLED = os.getenv("DCAD_ENABLED", "0").strip() == "1"
 # Telegram (set only in Railway > Variables)
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-# 1 = send a one-line summary after every run, even when nothing qualifies.
-TELEGRAM_RUN_SUMMARY = os.getenv("TELEGRAM_RUN_SUMMARY", "1").strip() != "0"
+# Run summary: "daily" (default: only on the run in SUMMARY_HOUR_UTC, or when deals are found),
+# "always" (every run), or "off". Old values 1/0 mean always/off.
+_summary = os.getenv("TELEGRAM_RUN_SUMMARY", "daily").strip().lower()
+TELEGRAM_RUN_SUMMARY = {"1": "always", "0": "off"}.get(_summary, _summary)
+SUMMARY_HOUR_UTC = _int("SUMMARY_HOUR_UTC", 14)  # 14:00 UTC = 8 AM Central in winter

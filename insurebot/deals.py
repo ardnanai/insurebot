@@ -42,6 +42,9 @@ Fetch = Callable[[str, dict], bytes]  # (url, headers) -> raw body
 
 EFTS_URL = "https://efts.sec.gov/LATEST/search-index"
 SEC_QUERIES = ['"apartment communities" acquisition', '"multifamily" "acquisition" "units"']
+# 8-K items that announce deals: 1.01 material agreement, 2.01 completed acquisition,
+# 7.01 Reg FD (press releases), 8.01 other events. 2.02 (earnings) is excluded.
+SEC_DEAL_ITEMS = {"1.01", "2.01", "7.01", "8.01"}
 
 
 @dataclass
@@ -104,32 +107,57 @@ def _num(s: str) -> int:
     return int(s.replace(",", ""))
 
 
-def extract(title: str, body: str) -> dict:
+SENTENCE = re.compile(r"(?<=[.;!?])\s+(?=[A-Z0-9\"(])")
+# A unit count only counts when its own sentence says it's apartments. This stops
+# homebuilder filings ("backlog of 11,292 homes") from looking like apartment deals.
+MF_WORD = re.compile(r"\b(apartment|multifamily|multi-family|rental communit|residential communit"
+                     r"|build-to-rent|student housing|senior housing|units?)\b", re.I)
+APT_WORD = re.compile(r"\b(apartment|multifamily|multi-family|rental|build-to-rent|student housing)\b", re.I)
+BAD_PARTY = re.compile(r"\b(unconsolidated|subsidiar|affiliates?|operations|the company|its|our|joint venture)\b", re.I)
+
+
+def sentences(text: str) -> list[str]:
+    return [x for x in SENTENCE.split(text or "") if x.strip()]
+
+
+def extract(title: str, body: str, strict: bool = False) -> dict:
+    """strict=True (SEC filings): unit counts and prices only from sentences that
+    also say apartment/multifamily AND describe a purchase or sale."""
     text = f"{title}. {body}"
+    sents = [title] + sentences(body)
     buyer_total = None
     for m in BUYER_SIZE.finditer(text):
         buyer_total = max(buyer_total or 0, _num(m.group(1)))
-    deal_text = BUYER_SIZE.sub(" ", text)
     units = None
-    for m in DEAL_UNITS.finditer(deal_text):
-        n = _num(m.group(1))
-        if 2 <= n <= 200_000:  # ignore years, zip codes and the like
-            units = max(units or 0, n)
     price = None
-    for m in PRICE.finditer(text):
-        mult = 1_000_000_000 if m.group(2).lower() in ("billion", "bn", "b") else 1_000_000
-        price = max(price or 0, int(float(m.group(1)) * mult))
+    for sent in sents:
+        deal_sent = BUYER_SIZE.sub(" ", sent)
+        apt = APT_WORD.search(sent) if strict else MF_WORD.search(sent)
+        if not apt:
+            continue
+        if strict and not IS_DEAL.search(sent):
+            continue
+        for m in DEAL_UNITS.finditer(deal_sent):
+            n = _num(m.group(1))
+            if 2 <= n <= 200_000:  # ignore years, zip codes and the like
+                units = max(units or 0, n)
+        if IS_DEAL.search(sent) or sent is title:
+            for m in PRICE.finditer(sent):
+                mult = 1_000_000_000 if m.group(2).lower() in ("billion", "bn", "b") else 1_000_000
+                price = max(price or 0, int(float(m.group(1)) * mult))
     buyer = ""
     m = BUYER_HEADLINE.search(title) or BUYER_TEXT.search(body or "")
     if m and not GENERIC_BUYER.search(m.group("b")):
         buyer = m.group("b").strip(" ,.")
+    sm = SELLER.search(text)
+    seller = sm.group("s").strip() if sm and not BAD_PARTY.search(sm.group("s")) else ""
     mgr = MANAGER.search(text)
+    manager = mgr.group("m").strip() if mgr and not BAD_PARTY.search(mgr.group("m")) else ""
     return {
-        "units": units, "price_usd": price, "buyer": buyer[:80],
-        "seller": (SELLER.search(text).group("s").strip() if SELLER.search(text) else "")[:80],
-        "manager": (mgr.group("m").strip() if mgr else "")[:80],
+        "units": units, "price_usd": price, "buyer": buyer[:80], "seller": seller[:80], "manager": manager[:80],
         "buyer_total_units": buyer_total,
-        "is_deal": bool(IS_DEAL.search(text)), "is_mf": bool(IS_MF.search(text)),
+        "is_deal": bool(IS_DEAL.search(text)),
+        "is_mf": bool(APT_WORD.search(text) if strict else IS_MF.search(text)),
     }
 
 
@@ -167,6 +195,22 @@ def save_known_buyers(path: Path, known: dict[str, int], names: dict[str, str]) 
         w.writeheader()
         for row in sorted(existing.values(), key=lambda r: -int(r.get("units") or 0)):
             w.writerow({k: row.get(k, "") for k in ("name", "units", "source")})
+
+
+def forget_buyer(path: Path, name: str) -> int:
+    """Remove a wrongly learned buyer from known_buyers.csv. Returns rows removed."""
+    if not path.exists():
+        return 0
+    with open(path, newline="") as f:
+        rows = list(csv.DictReader(f))
+    key = norm_name(name)
+    keep = [r for r in rows if norm_name(r.get("name", "")) != key]
+    with open(path, "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=["name", "units", "source"])
+        w.writeheader()
+        for r in keep:
+            w.writerow({k: r.get(k, "") for k in ("name", "units", "source")})
+    return len(rows) - len(keep)
 
 
 def classify(d: Deal, known: dict[str, int]) -> None:
@@ -283,6 +327,9 @@ def from_sec(fetch: Fetch, today: date, days: int = 3, max_docs: int = 20) -> li
             if not (acc and fname and ciks) or hit["_id"] in seen:
                 continue
             seen.add(hit["_id"])
+            items = {str(i) for i in (src.get("items") or [])}
+            if items and not items & SEC_DEAL_ITEMS:
+                continue  # e.g. 2.02 earnings releases: not a purchase announcement
             link = f"https://www.sec.gov/Archives/edgar/data/{int(ciks[0])}/{acc.replace('-', '')}/{fname}"
             try:
                 body = clean(fetch(link, ua).decode("utf-8", "ignore"))[:200_000]
@@ -293,15 +340,18 @@ def from_sec(fetch: Fetch, today: date, days: int = 3, max_docs: int = 20) -> li
             filer = re.sub(r"\s*\(.*$", "", (src.get("display_names") or [""])[0])
             title = f"{filer} 8-K ({src.get('file_date', '')})"
             for d in _to_deal({"title": title, "link": link, "body": body,
-                               "published": src.get("file_date", "")}, "sec:8-K", default_buyer=filer):
+                               "published": src.get("file_date", "")}, "sec:8-K", default_buyer=filer,
+                              strict=True):
                 deals.append(d)
     return deals
 
 
-def _to_deal(item: dict, source: str, default_buyer: str = "") -> list[Deal]:
-    x = extract(item["title"], item["body"])
+def _to_deal(item: dict, source: str, default_buyer: str = "", strict: bool = False) -> list[Deal]:
+    x = extract(item["title"], item["body"], strict=strict)
     if not (x["is_deal"] and x["is_mf"]):
         return []
+    if strict and not x["units"]:
+        return []  # SEC filings must state an apartment unit count in a deal sentence
     did = hashlib.sha1((item["link"] or item["title"]).encode()).hexdigest()[:12]
     return [Deal(deal_id=did, source=source, published=item.get("published", ""), title=item["title"][:200],
                  link=item["link"], units=x["units"], price_usd=x["price_usd"],

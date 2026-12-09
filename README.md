@@ -22,7 +22,7 @@ The Dallas County pipeline below is kept but switched off by default.
 3. In Railway, temporarily set the start command to `python main.py chatid` and deploy. The Deploy Logs print a line like `TELEGRAM_CHAT_ID=123456789`.
 4. Add `TELEGRAM_CHAT_ID` with that number, set the start command back to `python main.py deals`, and deploy.
 
-From then on, every run sends each qualifying deal, plus a one-line summary ("120 feed items checked, 0 qualify"). Set `TELEGRAM_RUN_SUMMARY=0` to get only deals.
+From then on, every run sends each qualifying deal at once. A one-line summary ("120 feed items checked, 0 qualify") comes once a day, on the run at `SUMMARY_HOUR_UTC` (default 14 = 8 AM Central in winter). Set `TELEGRAM_RUN_SUMMARY` to `always` for every run, or `off`.
 
 ## National deal collector (`python main.py deals`)
 
@@ -32,7 +32,10 @@ Sources, all free:
 | --- | --- | --- |
 | Multifamily Dive | RSS | Feed verified |
 | PR Newswire, Financial Services and General Business feeds | RSS | These carry the Real Estate and Real Estate Transactions releases; PR Newswire has no real-estate-only feed |
-| Multi-Housing News | RSS (`/feed/`) | Not verified yet: if the log says "Feed failed", remove it from `FEEDS` |
+| REBusinessOnline | RSS | Feed verified. National deal news by region |
+| MultifamilyBiz press releases | RSS | Feed verified. Multifamily-only press releases |
+| Commercial Observer | RSS | Feed verified. NYC-heavy, but covers large portfolio trades |
+| SEC filter | | An 8-K counts only if its item codes are deal items (1.01, 2.01, 7.01, 8.01) and a single sentence names apartments, a purchase or sale, and a unit count. This blocks homebuilder filings like Toll Brothers' backlog of homes |
 | SEC EDGAR full-text search | 8-K filings, last 3 days | Runs only when `SEC_CONTACT_EMAIL` is set. The SEC requires a contact email in the request header; it isn't published |
 
 What it stores: headline, link, date, and the units, price, buyer, seller and manager it pulls out of the feed text. It never fetches or saves article pages.
@@ -43,6 +46,8 @@ A deal **qualifies** when:
 - `buyer_1000`: the story says the buyer owns or manages 1,000+ units, or
 - `known_buyer`: the buyer is in `data/deals/known_buyers.csv` with 1,000+ units, or
 - `verify_price`: no unit count, but the price is $200M+ (check by hand; Low confidence).
+
+To remove a buyer that was learned by mistake, run `python main.py forget "Buyer Name"` once as the start command (or set `FORGET_BUYERS` to names separated by `;` and run `python main.py forget`).
 
 `known_buyers.csv` fills itself as big buyers show up, and you can add names by hand (name, units, source), for example from published top-owner rankings. The more names it holds, the more smaller deals by big owners get caught.
 
@@ -79,7 +84,7 @@ Output: `data/enriched/sales_enriched_YYYY-MM-DD.csv`. Lookups are cached in `da
 
 ```bash
 cd insurebot
-python3 -m unittest discover -s tests     # 28 tests, no network needed
+python3 -m unittest discover -s tests     # 33 tests, no network needed
 python3 main.py deals                     # national deal collector
 python3 main.py inspect                   # downloads DCAD, prints files + columns
 python3 main.py backfill                  # last 90 days of sales -> data/events/ and data/enriched/
@@ -113,7 +118,8 @@ python3 main.py enrich                    # re-run enrichment only, no download
    | `ENRICH_ONLINE` | `1` (set `0` to skip web lookups) | Module 2 |
    | `TELEGRAM_BOT_TOKEN` | From BotFather. Paste it **only here in Railway**, never in chat or in code | Telegram |
    | `TELEGRAM_CHAT_ID` | Your chat id, from `python main.py chatid` | Telegram |
-   | `TELEGRAM_RUN_SUMMARY` | `1` (summary after every run) or `0` (deals only) | Telegram |
+   | `TELEGRAM_RUN_SUMMARY` | `daily` (default), `always` or `off` | Telegram |
+   | `SUMMARY_HOUR_UTC` | `14` | Telegram |
    | `GOOGLE_SERVICE_ACCOUNT_JSON` | The service account key, pasted into Railway only | Module 5 |
    | `SHEET_ID` | The Insurebot Google Sheet id | Module 5 |
 
@@ -121,7 +127,7 @@ python3 main.py enrich                    # re-run enrichment only, no download
    Deploy, open the **Deploy Logs**, and copy the section that starts `== Column matches` (no secrets in it) back to Claude.
    If a field shows no match, the column name lists in `dcad.py` get updated.
 5. **Then backfill once.** Change the start command to `python main.py backfill`, deploy, and check the log for `N sales found`.
-6. **Schedule the national collector.** Start command `python main.py deals`. Under **Settings → Cron Schedule** enter `0 */6 * * *` (every 6 hours; Railway cron times are UTC). Set **Restart Policy** to *Never*, so a finished run doesn't restart in a loop.
+6. **Schedule the national collector.** Start command `python main.py deals`. Under **Settings → Cron Schedule** enter `0 */2 * * *` (every 2 hours; Railway cron times are UTC). Busy feeds such as PR Newswire only show their latest items, so checking more often misses fewer deals. Set **Restart Policy** to *Never*, so a finished run doesn't restart in a loop.
    (The old Dallas weekly job was `python main.py scan` with `0 12 * * 1`. It's no longer scheduled.)
 
 Note: Railway's `railway.json` "config as code" is deprecated (supported until 2027-01-01), so this project sets everything in the dashboard instead.
@@ -130,7 +136,7 @@ Note: Railway's `railway.json` "config as code" is deprecated (supported until 2
 
 ```
 insurebot/
-  main.py               command line: deals | chatid | inspect | scan | backfill | enrich
+  main.py               command line: deals | forget | chatid | inspect | scan | backfill | enrich
   insurebot/config.py   settings from environment variables
   insurebot/deals.py    national deal-news collector
   insurebot/telegram.py Telegram alerts

@@ -71,6 +71,25 @@ class ExtractTest(unittest.TestCase):
                          3_400_000_000)
 
 
+class FalsePositiveTest(unittest.TestCase):
+    def test_homebuilder_filing_is_not_an_apartment_deal(self):
+        body = ("Backlog at quarter end was 11,292 homes valued at $10.84 billion. "
+                "Income from unconsolidated entities rose. The Company acquired land from Unconsolidated Entities.")
+        x = deals.extract("Toll Brothers, Inc. 8-K (2026-12-07)", body, strict=True)
+        self.assertIsNone(x["units"])
+        self.assertIsNone(x["price_usd"])
+        self.assertEqual(x["seller"], "")
+
+    def test_strict_still_reads_real_apartment_purchase(self):
+        body = "On December 5, 2026, the Company acquired 12 apartment communities totaling 3,104 units for $780 million."
+        x = deals.extract("Big REIT 8-K", body, strict=True)
+        self.assertEqual((x["units"], x["price_usd"]), (3104, 780_000_000))
+
+    def test_homes_without_apartment_word_ignored_in_news_too(self):
+        x = deals.extract("Builder closes sale of 1,200 homes in Texas", "The homebuilder sold lots.")
+        self.assertIsNone(x["units"])
+
+
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -102,6 +121,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(g[0].qualifies, "known_buyer")
         self.assertEqual(g[0].buyer_total_units, 10000)
 
+    def test_forget_buyer(self):
+        self.run_once(Fake({"feed.test": RSS}))
+        path = self.tmp / "deals" / "known_buyers.csv"
+        self.assertIn("griffis residential", deals.load_known_buyers(path))
+        self.assertEqual(deals.forget_buyer(path, "Griffis Residential, LLC"), 1)
+        self.assertNotIn("griffis residential", deals.load_known_buyers(path))
+
     def test_no_repeats_across_runs_and_dupes_merged(self):
         self.run_once(Fake({"feed.test": RSS}))
         q, _, _ = self.run_once(Fake({"feed.test": RSS}))
@@ -122,6 +148,14 @@ class RunTest(unittest.TestCase):
         self.assertEqual(stats["items"], 1)
         self.assertEqual(q[0].units, 1150)
         self.assertEqual(q[0].published, "2026-12-01")
+
+    def test_sec_skips_earnings_8k(self):
+        efts = json.loads(json.dumps(EFTS))
+        efts["hits"]["hits"][0]["_source"]["items"] = ["2.02", "9.01"]
+        fake = Fake({"efts.sec.gov": json.dumps(efts).encode(), "Archives/edgar": FILING})
+        q, _, _ = self.run_once(fake, feeds=(), sec_email="ops@example.com")
+        self.assertEqual(q, [])
+        self.assertFalse(any("Archives" in c[0] for c in fake.calls))  # filing never downloaded
 
     def test_sec_needs_email_and_sends_it(self):
         fake = Fake({"efts.sec.gov": json.dumps(EFTS).encode(), "Archives/edgar": FILING})
